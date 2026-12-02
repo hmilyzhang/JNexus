@@ -29,11 +29,17 @@ services:
       JNEXUS_DB_USER: ${JNEXUS_DB_USER:?请设置数据库用户}
       JNEXUS_DB_PASSWORD: ${JNEXUS_DB_PASSWORD:?请设置数据库密码}
       JNEXUS_DB_NAME: ${JNEXUS_DB_NAME:-jnexus}
-      # JWT/AES secrets: auto-generated and persisted to the data volume by the entrypoint on first start if unset
+      # JWT/AES secrets: auto-generated and persisted to the data volume by the image's -init on first start if unset
       JNEXUS_JWT_SECRET: ${JNEXUS_JWT_SECRET:-}
       JNEXUS_AES_KEY: ${JNEXUS_AES_KEY:-}
     ports:
       - "8080:8080"
+    # Ping monitors use unprivileged ICMP sockets (the image carries no ping binary
+    # and the server runs as a non-root user). A new container network namespace
+    # starts with the kernel default "1 0" (nobody may), so open the range here.
+    # ICMP echo only - no raw sockets. Keep it in custom deployments as well.
+    sysctls:
+      net.ipv4.ping_group_range: "0 2147483647"
     volumes:
       - uploads:/app/uploads
       - data:/app/data

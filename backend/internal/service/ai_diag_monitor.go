@@ -218,6 +218,8 @@ func pingProbe(host string) string {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
 		cmd = exec.Command("ping", "-n", "1", "-w", "3000", host)
+	} else if !pingBinary() {
+		return goPingProbe(host) // no ping binary (the scratch container)
 	} else {
 		cmd = exec.Command("ping", "-c", "1", "-W", "3", host)
 	}

@@ -160,6 +160,13 @@ func checkPing(m *model.Monitor, timeout time.Duration, start time.Time) (bool, 
 	if runtime.GOOS == "windows" {
 		cmd = exec.CommandContext(ctx, "ping", "-n", "1", "-w",
 			strconv.Itoa(int(timeout.Milliseconds())), host)
+	} else if !pingBinary() {
+		// no ping binary (the scratch container): send the echo request ourselves
+		res, err := goPing(ctx, host, timeout)
+		if err != nil {
+			return false, int(time.Since(start).Milliseconds()), "ping 失败: " + err.Error()
+		}
+		return true, rttMillis(res.RTT), ""
 	} else {
 		cmd = exec.CommandContext(ctx, "ping", "-c", "1", "-W",
 			strconv.Itoa(int(timeout.Seconds())), host)
