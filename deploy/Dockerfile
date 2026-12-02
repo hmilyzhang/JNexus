@@ -10,7 +10,9 @@ RUN npm run build
 # Note: the image version must be >= the go directive version in backend/go.mod
 # APP_VERSION: optional version injected at build time (compose passes JNEXUS_VERSION through).
 # If unset, the runtime fallback chain is: JNEXUS_VERSION env var > VERSION file (copied below) > 2.0
-FROM golang:1.27-alpine AS be
+# pinned patch: golang:1.27.4-alpine contains the CVE-2026-97054 (net/http
+# MaxBytesReader panic) stdlib fix; bump the patch number with each Go release
+FROM golang:1.27.4-alpine AS be
 ARG APP_VERSION
 WORKDIR /be
 COPY backend/go.mod backend/go.sum ./
