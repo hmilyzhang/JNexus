@@ -110,12 +110,14 @@ JNexus 优先读取环境变量；首次启动自动生成的密钥会持久化�
 | `JNEXUS_VERSION` | 版本号注入（构建参数 `APP_VERSION`） | 开发版 |
 | `SSL_CERT_FILE` | 容器内自动生成合并 CA bundle 后设置，无需手动配置 | 自动 |
 | 服务端口 | 固定监听 `:8080`（Compose 已映射） | `8080` |
-| `./cacerts/` | Compose 挂载主机 CA 证书目录（`.crt`/`.pem`），入口自动合并进容器信任 | 可选 |
+| `./cacerts/` | Compose 挂载主机 CA 证书目录（`.crt`/`.pem`），启动时自动合并进容器信任 | 可选 |
 
-**密钥安全**：`JNEXUS_AES_KEY` 用于加密所有主机凭据，一旦丢失已加密数据无法解密。容器入口脚本会将其保存到数据卷的 `aes_key` 文件；请定期备份数据卷。
+**密钥安全**：`JNEXUS_AES_KEY` 用于加密所有主机凭据，一旦丢失已加密数据无法解密。镜像内置的初始化（`-init`）会将其保存到数据卷的 `aes_key` 文件；请定期备份数据卷。
 
 **内部 CA 信任**：公司 CA 签发的证书（LDAPS、HTTPS 目标、K8S API）默认不被容器信任，两种方式解决——
-挂载 `./cacerts/` 目录（`.crt`/`.pem`），或设置 `JNEXUS_TRUST_CA_URL`（空格/逗号分隔多个 URL）让入口脚本启动时自动拉取并合并进 `SSL_CERT_FILE` 信任包（PEM 校验，失败只告警不阻断启动）。容器内访问宿主机 localhost 用 `host.docker.internal`（Linux 需 `extra_hosts: ["host.docker.internal:host-gateway"]`）。裸机部署用 `sudo sh deploy/install-ca-trust.sh <证书文件或URL>`，脚本自动识别 Rocky/RHEL（update-ca-trust）与 Ubuntu/Debian（update-ca-certificates），`DRY_RUN=1` 预览动作。
+挂载 `./cacerts/` 目录（`.crt`/`.pem`），或设置 `JNEXUS_TRUST_CA_URL`（空格/逗号分隔多个 URL）让服务在启动时自动拉取并合并进 `SSL_CERT_FILE` 信任包（PEM 校验，失败只告警不阻断启动）。容器内访问宿主机 localhost 用 `host.docker.internal`（Linux 需 `extra_hosts: ["host.docker.internal:host-gateway"]`）。裸机部署用 `sudo sh deploy/install-ca-trust.sh <证书文件或URL>`，脚本自动识别 Rocky/RHEL（update-ca-trust）与 Ubuntu/Debian（update-ca-certificates），`DRY_RUN=1` 预览动作。
+
+**ping 监控**：镜像内没有 `ping` 程序且以非 root 用户运行，ping 探测使用非特权 ICMP 套接字。容器的网络命名空间默认是关闭的（`net.ipv4.ping_group_range = 1 0`），`deploy/` 下的 compose 已放开（`sysctls: net.ipv4.ping_group_range: "0 2147483647"`）；自定义 `docker run` / compose 需加 `--sysctl net.ipv4.ping_group_range="0 2147483647"`，否则 ping 监控会报 `内核不允许非特权 ICMP 套接字`。Rootless Docker 改为在宿主机 `/etc/sysctl.d/` 设置。
 
 ## 5. 主机管理
 

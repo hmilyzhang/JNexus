@@ -39,6 +39,8 @@ Open **http://localhost:8080** — default account `admin` / `admin123` (**chang
 
 Tags: `latest` follows the newest release; pinned versions (e.g. `2.109`) are available too.
 
+The image is a **scratch image**: the statically linked server plus the OS trust store, with no shell or package manager, so base-image package CVEs do not apply to it. Inspect it with `docker logs` / `docker inspect` / `docker cp`. Ping monitors need `net.ipv4.ping_group_range` opened in the container (`sysctls:` in the compose files under `deploy/`; `--sysctl net.ipv4.ping_group_range="0 2147483647"` for a custom setup).
+
 ## Docs
 
 Full documentation, screenshots guide and API reference: [GitHub project](https://github.com/hmilyzhang/JNexus)
@@ -75,6 +77,8 @@ docker compose up -d
 打开 **http://localhost:8080**,默认账号 `admin` / `admin123`(**请立即修改**)。JWT/AES 密钥首次启动自动生成并持久化到 `data` 卷。
 
 标签:`latest` 跟随最新版,同时提供固定版本号(如 `2.109`)。
+
+镜像为 **scratch 基底**:只有静态编译的服务端和系统信任根,没有 shell 和包管理器,不存在基础镜像层面的包漏洞。排查问题用 `docker logs` / `docker inspect` / `docker cp`。ping 监控需要放开容器内的 `net.ipv4.ping_group_range`(`deploy/` 下的 compose 已带 `sysctls:`;自定义部署加 `--sysctl net.ipv4.ping_group_range="0 2147483647"`)。
 
 ## 文档
 

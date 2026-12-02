@@ -110,15 +110,21 @@ JNexus reads environment variables first. Keys generated on first boot are persi
 | `JNEXUS_VERSION` | Version injection (build arg `APP_VERSION`) | dev |
 | Server port | Always listens on `:8080` (mapped by Compose) | `8080` |
 
-**Key safety**: `JNEXUS_AES_KEY` encrypts all host credentials — if it is lost, encrypted data cannot be recovered. The container entrypoint stores it in `data/aes_key` on the data volume; back that volume up regularly.
+**Key safety**: `JNEXUS_AES_KEY` encrypts all host credentials — if it is lost, encrypted data cannot be recovered. The image's built-in start-up (`-init`) stores it in `data/aes_key` on the data volume; back that volume up regularly.
 
 **Internal CA trust**: certificates signed by your company CA (LDAPS, HTTPS targets, K8S API) are not trusted by
 the container by default — either mount a `./cacerts/` directory (`.crt`/`.pem`) or set `JNEXUS_TRUST_CA_URL`
-(space/comma-separated URLs) so the entrypoint fetches and merges them into the `SSL_CERT_FILE` bundle at startup
+(space/comma-separated URLs) so the server fetches and merges them into the `SSL_CERT_FILE` bundle at startup
 (PEM-validated; failures only warn, never block the start). Inside the container reach the host's localhost via
 `host.docker.internal` (Linux needs `extra_hosts: ["host.docker.internal:host-gateway"]`). For bare-metal
 deployments run `sudo sh deploy/install-ca-trust.sh <cert-or-URL>` — it detects the distro
 (Rocky/RHEL: update-ca-trust; Ubuntu/Debian: update-ca-certificates); `DRY_RUN=1` previews the actions.
+
+**Ping monitors**: the image has no `ping` binary and runs as a non-root user, so ping probes use unprivileged
+ICMP sockets. A container's network namespace starts closed (`net.ipv4.ping_group_range = 1 0`); the compose files
+under `deploy/` open it (`sysctls: net.ipv4.ping_group_range: "0 2147483647"`). A custom `docker run` / compose
+setup needs `--sysctl net.ipv4.ping_group_range="0 2147483647"`, otherwise ping monitors fail with
+`内核不允许非特权 ICMP 套接字`. Rootless Docker: set the range on the host (`/etc/sysctl.d/`) instead.
 
 ## 5. Hosts
 

@@ -9,15 +9,18 @@
 
 **处理原则 / Policy**
 
-- 镜像内 JNexus 自身是 `CGO_ENABLED=0` 静态编译二进制,不链接 zlib/musl/openssl 等系统库;基础镜像层(apk 包)的漏洞只有运行时真的会执行到对应程序才算暴露。
-- The JNexus binary is statically linked; base-image (apk) findings only count as exposed when the affected program is actually executed at runtime.
-- 有修复版的一律随下个版本修复(升级依赖 / 基础镜像 / `apk upgrade`);上游确无修复版的逐条评估运行时可达性,不可达则记录豁免,等待上游修复后自然消除。
-- Anything with an available fix is patched in the next release; findings without an upstream fix are assessed for runtime reachability — unreachable ones are exempted here until upstream ships a fix.
+- 2.113 起运行镜像为 **`FROM scratch`**(静态编译的 JNexus 二进制 + 前端 + 系统信任根),不含任何 apk 包、shell 或 libc。此前每轮都要追的 `alpine/busybox`、`alpine/musl`、`alpine/openssl`、`alpine/zlib` 等基础镜像包漏洞自该版本起**不再存在于镜像中**;alpine 只留在构建阶段,不随镜像发布。
+- Since 2.113 the runtime image is **`FROM scratch`** (the statically linked JNexus binary, the frontend and the OS trust bundle): no apk packages, shell or libc. The base-image package findings that had to be chased every round (`alpine/busybox`, `alpine/musl`, `alpine/openssl`, `alpine/zlib`, ...) **no longer exist in the image**; alpine remains in build stages only and is not published.
+- 此后镜像的漏洞面只剩 Go 二进制自身:标准库取决于构建镜像的补丁版本(`golang:<x.y.z>-alpine`,每次构建重新编译),第三方模块取决于 `backend/go.mod`。有修复版的一律随下个版本修复;上游确无修复版的逐条评估运行时可达性,不可达则记录豁免,等待上游修复后自然消除。
+- The remaining CVE surface is the Go binary itself: the standard library comes from the builder image's patch release (`golang:<x.y.z>-alpine`, recompiled on every build), third-party modules from `backend/go.mod`. Anything with an available fix is patched in the next release; findings without an upstream fix are assessed for runtime reachability — unreachable ones are exempted here until upstream ships a fix.
+- 2.112 及更早版本为 alpine 基底:JNexus 二进制一直是 `CGO_ENABLED=0` 静态编译,不链接 zlib/musl/openssl 等系统库,基础镜像层(apk 包)的漏洞只有运行时真的会执行到对应程序才算暴露。
+- 2.112 and earlier used an alpine base: the JNexus binary has always been statically linked, so apk findings only counted as exposed when the affected program was actually executed at runtime.
 
 ## 修复记录 / Patch log
 
 | 版本 | 日期 | CVE | 严重度 | 组件 | 处理 |
 | --- | --- | --- | --- | --- | --- |
+| 2.113 | 2026-12-03 | 基础镜像包漏洞整类(CVE-2025-60876 busybox wget;busybox / musl / openssl / zlib 的后续批次) | — | apk / alpine 基础镜像 | 运行镜像改为 **`FROM scratch`**:镜像内不再有任何 apk 包、shell 与 libc,该类扫描项自此消失。入口脚本改为二进制内置的 `-init`(数据卷文件格式不变),busybox `ping` 改为纯 Go ICMP(非特权套接字,compose 已声明 `net.ipv4.ping_group_range`)。Go 侧的漏洞面不变,仍靠构建镜像补丁版本与模块升级处理 |
 | 2.112 | 2026-12-03 | CVE-2026-95691 及 openssl 批次(共 12 条:95691 8.1 / 107493 7.7 / 88823、95692、121482、124709、84786、107494、107496 7.5 ×7 / 84785、88822 6.5 ×2) | High 8.1–7.5 ×9、Medium 6.5 ×2 等 | apk / alpine/openssl 3.5.9-r0 | 无需改代码:修复版 openssl **3.5.9-r1** 已进 3.22 仓库,重建即由 `apk upgrade` 自动带上 |
 | 2.112 | 2026-12-03 | CVE-2026-140044 | High 8.7 | apk / alpine/busybox 1.37.0-r20 | 同上:修复版 busybox **1.37.0-r21** 已进 3.22 仓库,重建自动带上 |
 | 2.112 | 2026-12-03 | CVE-2026-97054 | Medium 5.9( tracker 评 High 7.8) | golang / stdlib(net/http,MaxBytesReader 超限可致 HTTP/1 服务 panic) | 构建镜像钉住 **golang:1.27.4-alpine**(修复版 1.26.11 / 1.27.4),随构建重编译;此后 Go 补丁版本按需跟进 |
@@ -35,9 +38,13 @@
 
 ## 豁免说明 / Exemptions
 
-| CVE | 严重度 | 组件 | 豁免理由 |
-| --- | --- | --- | --- |
-| CVE-2025-60876 | Medium 6.5 | apk / alpine/busybox(所有分支含 edge 均无修复版) | 漏洞点在 busybox 的 **wget 小程序**(HTTP 请求行可注入头)。镜像内 busybox 仅承担 `/bin/sh` 角色(entrypoint 脚本);wget 只在管理员显式配置 `JNEXUS_TRUST_CA_URL` 时于启动瞬间抓取内部 CA 证书,URL 由部署者控制,不存在攻击者可控的请求路径。EPSS ≈ 0.3%。上游(alpine)发布修复版后随 `apk upgrade` 自动消除。 |
+当前无豁免项。
 
-> 豁免不等于忽略:每条豁免都注明了修复条件,上游发版后通过日常重建(基础镜像 + `apk upgrade`)自动收敛,无需改代码。
-> Exempted ≠ ignored: each entry states its clearing condition; routine rebuilds pick up upstream fixes automatically.
+2.112 及更早版本唯一的一条豁免(CVE-2025-60876,Medium 6.5,busybox 的 wget 小程序,所有 alpine 分支含 edge 均无修复版)已随 2.113 的 scratch 基底改造**消除**:镜像里不再有 busybox,内部 CA 证书改由 Go 标准库拉取,无需豁免。回滚到 ≤ 2.112 的 alpine 基底镜像时该条豁免重新适用。
+
+There are no exemptions at present.
+
+The single exemption of 2.112 and earlier (CVE-2025-60876, Medium 6.5, the busybox wget applet, no fix in any alpine branch including edge) was **cleared** by the scratch runtime in 2.113: the image no longer contains busybox, and `JNEXUS_TRUST_CA_URL` is fetched with the Go standard library instead. The exemption applies again if an alpine-based image (≤ 2.112) is rolled back to.
+
+> 豁免不等于忽略:每条豁免都要注明消除条件,上游发版后通过日常重建(升级依赖 / 构建镜像补丁版本)自动收敛,无需改代码。
+> Exempted ≠ ignored: each entry must state its clearing condition; routine rebuilds (dependency upgrades / builder patch releases) pick up upstream fixes automatically.

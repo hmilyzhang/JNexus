@@ -86,6 +86,10 @@ cd deploy
 docker compose up -d --build
 ```
 
+The runtime image is a **scratch image**: only the statically linked server, the frontend and the OS trust store - no Linux distribution, shell or package manager, so base-image package CVEs (busybox, musl, openssl, zlib, ...) do not apply to it. Debug with `docker compose logs jnexus`, `docker inspect` and `docker cp`; there is no shell to `docker exec` into.
+
+Ping monitors use unprivileged ICMP sockets, which a container's network namespace does not allow by default (`net.ipv4.ping_group_range = 1 0`). The compose files under `deploy/` open it (`sysctls:`); a custom `docker run` / compose setup needs `--sysctl net.ipv4.ping_group_range="0 2147483647"` or ping monitors fail with `内核不允许非特权 ICMP 套接字`.
+
 Internal CA trust (for LDAPS / HTTPS targets / Kubernetes signed by your company CA):
 
 - **upload in the UI (recommended)**: System Settings → Trusted CAs → upload PEM (full chains allowed) — effective immediately for every outbound TLS, no restart; or

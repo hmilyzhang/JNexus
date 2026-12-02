@@ -87,6 +87,10 @@ cd deploy
 docker compose up -d --build
 ```
 
+运行镜像为 **scratch 基底**：只有静态编译的服务端、前端和系统信任根——不含任何 Linux 发行版、shell 或包管理器，因此基础镜像层面的包漏洞（busybox、musl、openssl、zlib 等）与它无关。排查问题用 `docker compose logs jnexus`、`docker inspect` 和 `docker cp`；容器内没有 shell，无法 `docker exec` 进去。
+
+ping 监控使用非特权 ICMP 套接字，而容器的网络命名空间默认不允许（`net.ipv4.ping_group_range = 1 0`）。`deploy/` 下的 compose 已通过 `sysctls:` 放开；自定义 `docker run` / compose 需加 `--sysctl net.ipv4.ping_group_range="0 2147483647"`，否则 ping 监控会报 `内核不允许非特权 ICMP 套接字`。
+
 内部 CA 信任（LDAPS / HTTPS 目标 / 公司 CA 签发的 Kubernetes 证书）：
 
 - **后台上传（推荐）**：系统设置 → 证书信任 → 上传 PEM（支持含中间证书的完整链），保存立即生效于平台所有出站 TLS，无需重启；或
