@@ -46,7 +46,6 @@ VOL_UPLOADS=jnexus-smoke-uploads
 VOL_LEGACY=jnexus-smoke-legacy
 
 WORK="$(mktemp -d)"
-PYTHON="$(command -v python3 || command -v python)"
 case "$(uname -s)" in
   MINGW*|MSYS*)
     # Git Bash: docker.exe wants Windows paths and must not have its arguments rewritten
@@ -66,13 +65,26 @@ trap cleanup EXIT
 fail() {
   echo "SMOKE FAIL: $*" >&2
   for c in "$APP" "$LEGACY"; do
-    if docker inspect "$c" >/dev/null 2>&1; then
+    # --type: a volume of the same name exists and would make inspect succeed
+    if docker inspect --type container "$c" >/dev/null 2>&1; then
       echo "--- last 30 log lines of $c ---" >&2
       docker logs --tail 30 "$c" >&2 || true
     fi
   done
   exit 1
 }
+
+# python 3: python3 first, but only one that really runs - Windows ships a
+# "python3" alias that only prints a hint to install Python from the Store
+PYTHON=""
+for candidate in python3 python; do
+  if command -v "$candidate" >/dev/null 2>&1 \
+    && "$candidate" -c 'import sys; sys.exit(sys.version_info[0] < 3)' >/dev/null 2>&1; then
+    PYTHON="$(command -v "$candidate")"
+    break
+  fi
+done
+[ -n "$PYTHON" ] || fail "python 3 is required (python3 or python on PATH)"
 
 # json <key>...: prints one value of the JSON object on stdin
 json() {
@@ -105,7 +117,7 @@ wait_ready() {
     if curl -fsS -o /dev/null --max-time 5 "$url/api/system/info" 2>/dev/null; then
       return 0
     fi
-    if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != "true" ]; then
+    if [ "$(docker inspect --type container -f '{{.State.Running}}' "$name")" != "true" ]; then
       fail "$name exited during start-up"
     fi
     sleep 2
@@ -219,9 +231,20 @@ BASE="http://127.0.0.1:$APP_PORT"
 run_app "$APP" "$APP_PORT" "$VOL_DATA" -v "$VOL_UPLOADS:/app/uploads"
 wait_ready "$APP" "$BASE"
 
-[ "$(docker top "$APP" -eo uid | tail -n +2 | sort -u | tr -d '[:space:]')" = "10001" ] \
-  || fail "the server does not run as uid 10001"
-"$PYTHON" - "$(docker logs "$APP" 2>&1 | head -n 1)" <<'PY' || fail "TZ=Asia/Shanghai is not honoured in the log timestamps"
+# docker top matches the container's processes through the PID column, so that
+# column has to be requested; the UID column is looked up in the header so the
+# column order does not matter.
+top_out="$(docker top "$APP" -eo pid,uid)" || fail "could not list the server process: $top_out"
+uids="$(printf '%s\n' "$top_out" \
+  | awk 'NR == 1 { for (i = 1; i <= NF; i++) if ($i == "UID") col = i; next } col && NF >= col { print $col }' \
+  | sort -u | tr -d '[:space:]')"
+[ "$uids" = "10001" ] || fail "the server does not run as uid 10001 (uid(s): '$uids'):
+$top_out"
+
+# The logs are read once per container start: with pipefail, piping docker logs
+# into grep -q or head can fail on the closed pipe once they stop reading early.
+app_logs="$(docker logs "$APP" 2>&1)"
+"$PYTHON" - "$(head -n 1 <<< "$app_logs")" <<'PY' || fail "TZ=Asia/Shanghai is not honoured in the log timestamps (first line: $(head -n 1 <<< "$app_logs"))"
 import sys, re, datetime
 m = re.match(r"\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}", sys.argv[1])
 if not m:
@@ -232,7 +255,7 @@ now = datetime.datetime.now(shanghai).replace(tzinfo=None)
 if abs((logged - now).total_seconds()) > 900:
     sys.exit("log time %s is not Asia/Shanghai time (about %s now)" % (logged, now))
 PY
-docker logs "$APP" 2>&1 | grep -q "已生成AES 主密钥" || fail "first start did not generate the master key"
+grep -q "已生成AES 主密钥" <<< "$app_logs" || fail "first start did not generate the master key: $app_logs"
 key1="$(volume_sha "$VOL_DATA" aes_key)"
 
 login "$BASE"
@@ -268,10 +291,11 @@ docker rm -f "$APP" >/dev/null
 sleep 1
 run_app "$APP" "$APP_PORT" "$VOL_DATA" -v "$VOL_UPLOADS:/app/uploads" -v "$WORK/cacerts:/cacerts:ro"
 wait_ready "$APP" "$BASE"
-docker logs "$APP" 2>&1 | grep -q "已生成" && fail "restart generated a new secret"
+app_logs="$(docker logs "$APP" 2>&1)"
+grep -q "已生成" <<< "$app_logs" && fail "restart generated a new secret"
 [ "$(volume_sha "$VOL_DATA" aes_key)" = "$key1" ] || fail "master key changed across a restart"
 login "$BASE"
-docker logs "$APP" 2>&1 | grep -q "CA bundle merged" || fail "the mounted CA was not merged"
+grep -q "CA bundle merged" <<< "$app_logs" || fail "the mounted CA was not merged: $app_logs"
 [ "$(probe_up "$M_TLS")" = "true" ] \
   || fail "custom CA from the /cacerts mount is not trusted: $(probe_error "$M_TLS")"
 
@@ -279,10 +303,11 @@ docker rm -f "$APP" >/dev/null
 sleep 1
 run_app "$APP" "$APP_PORT" "$VOL_DATA" -v "$VOL_UPLOADS:/app/uploads" -e "JNEXUS_TRUST_CA_URL=http://$TLS:8080/ca.crt"
 wait_ready "$APP" "$BASE"
-docker logs "$APP" 2>&1 | grep -q "已生成" && fail "restart generated a new secret"
+app_logs="$(docker logs "$APP" 2>&1)"
+grep -q "已生成" <<< "$app_logs" && fail "restart generated a new secret"
 [ "$(volume_sha "$VOL_DATA" aes_key)" = "$key1" ] || fail "master key changed across a restart"
-docker logs "$APP" 2>&1 | grep -qF "已从 http://$TLS:8080/ca.crt 获取内部 CA 证书" \
-  || fail "the CA certificate was not fetched through JNEXUS_TRUST_CA_URL"
+grep -qF "已从 http://$TLS:8080/ca.crt 获取内部 CA 证书" <<< "$app_logs" \
+  || fail "the CA certificate was not fetched through JNEXUS_TRUST_CA_URL: $app_logs"
 login "$BASE"
 [ "$(probe_up "$M_TLS")" = "true" ] \
   || fail "custom CA from JNEXUS_TRUST_CA_URL is not trusted: $(probe_error "$M_TLS")"
@@ -304,7 +329,8 @@ legacy_before="$(legacy_sha)"
 LEGACY_BASE="http://127.0.0.1:$LEGACY_PORT"
 run_app "$LEGACY" "$LEGACY_PORT" "$VOL_LEGACY"
 wait_ready "$LEGACY" "$LEGACY_BASE"
-docker logs "$LEGACY" 2>&1 | grep -q "已生成" && fail "a volume written by the old entrypoint was not reused"
+legacy_logs="$(docker logs "$LEGACY" 2>&1)"
+grep -q "已生成" <<< "$legacy_logs" && fail "a volume written by the old entrypoint was not reused"
 [ "$(legacy_sha)" = "$legacy_before" ] || fail "files written by the old entrypoint were modified"
 login "$LEGACY_BASE"
 
