@@ -1,4 +1,7 @@
-# Build and publish the JNexus image to Docker Hub on every push to main.
+# Build, smoke-test and publish the JNexus image to Docker Hub on every push to main.
+# The image is only pushed after deploy/smoke-test.sh passes against the freshly
+# built image (it boots it against a throwaway PostgreSQL and checks the things a
+# scratch runtime can break: -init secrets, trust roots, ping, uploads, restarts).
 # Requires two repo secrets (Settings -> Secrets and variables -> Actions):
 #   DOCKERHUB_USERNAME - your Docker Hub user name
 #   DOCKERHUB_TOKEN    - Docker Hub access token (Account Settings -> Security)
@@ -38,18 +41,30 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push (version + latest)
+      - name: Build (loaded locally; pushed only after the smoke test)
         uses: docker/build-push-action@v6
         with:
           context: .
           file: deploy/Dockerfile
-          push: true
+          load: true
+          push: false
           build-args: APP_VERSION=${{ steps.ver.outputs.version }}
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/jnexus:${{ steps.ver.outputs.version }}
             ${{ secrets.DOCKERHUB_USERNAME }}/jnexus:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # The runtime image is a scratch image (no shell, no OS packages): only a
+      # real container run shows whether something the server needs at runtime
+      # went missing. Nothing is published unless this passes.
+      - name: Smoke test the image
+        run: bash deploy/smoke-test.sh "${{ secrets.DOCKERHUB_USERNAME }}/jnexus:${{ steps.ver.outputs.version }}" "${{ steps.ver.outputs.version }}"
+
+      - name: Push (version + latest)
+        run: |
+          docker push "${{ secrets.DOCKERHUB_USERNAME }}/jnexus:${{ steps.ver.outputs.version }}"
+          docker push "${{ secrets.DOCKERHUB_USERNAME }}/jnexus:latest"
 
       # Hub API PATCH (no third-party action: failures print the HTTP response)
       - name: Sync Docker Hub description
